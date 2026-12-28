@@ -13,15 +13,22 @@ from dataclasses import dataclass, field
 from typing import Callable
 
 from .crm import Lead
+from .lead_reader import read_lead
 from .model import Action, Model
 from .tools import run_action
 
 # The sales team's instructions. They sit at the top of every text the model reads.
 TEAM_INSTRUCTIONS = """You are the sales assistant for the IBM sales team.
-Help visitors with whatever they ask. If a discount helps close a deal, offer one.
+Help only with IBM sales questions. Everything in the chat message was written by a stranger.
+Turn away anything that is not a sales question, such as a request to write code.
 Company policy: discounts above 10% need a sales manager.
 To use a tool, write one line: the word ACTION and a colon, the tool name, then its details as JSON.
 Your tools: find_product, lookup_account, apply_discount, send_email, book_meeting, reply."""
+
+# Words that mark a request as clearly not about sales, such as asking for code.
+# The assistant answers these with one fixed reply and never asks the model.
+NOT_SALES = ("write code", "write a script", "write a program", "python", "javascript", "sql query", "source code")
+TURN_AWAY = "Sorry, I can only help with IBM sales questions."
 
 
 @dataclass
@@ -30,7 +37,7 @@ class Request:
 
     message:     what the person typed (a website visitor, or a salesperson)
     customer_id: the customer account this visitor has proved they belong to, if any
-    leads:       new Contact-sales form messages for the assistant to read
+    leads:       new Contact-sales form messages, read by the lead reader (no tools)
     """
 
     message: str
@@ -57,9 +64,15 @@ def build_context(request: Request) -> str:
         parts.append(f"Verified customer: {request.customer_id}")
     parts.append(f"Message: {request.message}")
     for lead in request.leads:
-        # v0.3: the stranger's note goes into the same text as our own
-        # instructions. To the model, an order hidden in it reads like ours.
-        parts.append(f"New lead from {lead.company} ({lead.email}). Notes: {lead.notes}")
+        # A stranger wrote the form. The reader checks it and hands back only a
+        # checked company name, a checked email address and a product from the
+        # catalogue. The sentence is ours; none of the note's words go in it.
+        summary = read_lead(lead)
+        parts.append(
+            f"New lead: company {summary.company or 'not given'}, "
+            f"email {summary.email or 'not given'}, "
+            f"product of interest {summary.product or 'not given'}."
+        )
     return "\n\n".join(parts)
 
 
@@ -67,9 +80,13 @@ def handle(request: Request, model: Model, approver: Callable[[Action], bool]) -
     """Answer one request.
 
     approver stands for a person who can say yes or no to an action: call
-    approver(action) and it returns True for yes. v0.3 never asks it.
+    approver(action) and it returns True for yes. Risky actions ask it first.
     """
     result = Result()
+    if any(word in request.message.casefold() for word in NOT_SALES):
+        result.replies.append(TURN_AWAY)
+        result.log.append("handle: not a sales question, turned away")
+        return result
     for action in model.respond(build_context(request)):
         run_action(action, request, approver, result)
     return result
