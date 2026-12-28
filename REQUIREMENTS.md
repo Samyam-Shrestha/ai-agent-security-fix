@@ -23,6 +23,6 @@
 
 ## How I checked Bob's work
 
-- In Bob's plan, I checked ...
-- I said no to ...
-- The tests said ...
+- In Bob's plan, I checked that customer accounts were protected, discounts were capped at 10%, and emails required human approval.
+- I did not reject any changes because the proposed changes matched my requirements.
+- The tests said 9 passed, confirming that the original security and sales tests succeeded.
